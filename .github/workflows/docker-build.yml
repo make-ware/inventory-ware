@@ -43,80 +43,35 @@ env:
   DOCKERHUB_REGISTRY: docker.io
   DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
 
+# How the build is laid out, and why:
+#
+# Every image is multi-arch (linux/amd64 + linux/arm64). Each architecture is
+# built on a *native* runner -- ubuntu-24.04 and ubuntu-24.04-arm (free for
+# public repos) -- instead of emulating arm64 under QEMU on an amd64 runner.
+# Emulation was what made the webapp and monolith take ~16 minutes: `yarn
+# install` and `next build` run many times slower under QEMU.
+#
+#   prepare  -> resolves the version tags once
+#   build    -> target x arch matrix; each leg pushes its single-platform image
+#               to GHCR *by digest* (no tag) and uploads the digest
+#   publish  -> per target, stitches the two digests into one multi-arch
+#               manifest list and tags it (GHCR, plus Docker Hub for the
+#               monolith -- imagetools copies the blobs across registries)
+#
+# Nothing is tagged until both architectures of a target have built, so a
+# failed leg never leaves a half-published tag behind.
 jobs:
-  build-monolith:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
     permissions:
       contents: read
-      packages: write
+    outputs:
+      version: ${{ steps.version-tags.outputs.version }}
+      minor: ${{ steps.version-tags.outputs.minor }}
+      major: ${{ steps.version-tags.outputs.major }}
+      has_version: ${{ steps.version-tags.outputs.has_version }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag_name || github.ref }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-        with:
-          platforms: linux/amd64,linux/arm64
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-        id: buildx
-        with:
-          platforms: linux/amd64,linux/arm64
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Resolve Docker Hub target
-        id: dockerhub
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          DOCKERHUB_NAMESPACE: ${{ env.DOCKERHUB_NAMESPACE }}
-          DOCKERHUB_REGISTRY: ${{ env.DOCKERHUB_REGISTRY }}
-          GHCR_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-        run: |
-          # Namespace defaults to the login user when the variable is unset.
-          NAMESPACE="${DOCKERHUB_NAMESPACE:-$DOCKERHUB_USERNAME}"
-          # Docker Hub repos are single-segment, so mirror the GHCR name only.
-          REPO="${GITHUB_REPOSITORY##*/}"
-
-          if [ -n "$DOCKERHUB_TOKEN" ] && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$NAMESPACE" ]; then
-            DOCKERHUB_IMAGE="$DOCKERHUB_REGISTRY/$NAMESPACE/$REPO"
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            DOCKERHUB_IMAGE=""
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Docker Hub credentials not configured - publishing to ${REGISTRY:-ghcr.io} only."
-          fi
-
-          echo "image=$DOCKERHUB_IMAGE" >> "$GITHUB_OUTPUT"
-          # peter-evans/dockerhub-description wants namespace/name, no registry.
-          echo "repository=${DOCKERHUB_IMAGE#"$DOCKERHUB_REGISTRY/"}" >> "$GITHUB_OUTPUT"
-
-          # Newline-separated list consumed by docker/metadata-action.
-          {
-            echo "images<<__EOF__"
-            echo "$GHCR_IMAGE"
-            if [ -n "$DOCKERHUB_IMAGE" ]; then echo "$DOCKERHUB_IMAGE"; fi
-            echo "__EOF__"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Log in to Docker Hub
-        if: steps.dockerhub.outputs.enabled == 'true'
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.DOCKERHUB_REGISTRY }}
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       # Resolve the release version, in precedence order: the `version` input
       # (release-please passes it), the `tag_name` input, then the git ref when
       # a release publish or tag push triggered this run. Deriving from the ref
@@ -125,13 +80,16 @@ jobs:
       # docker/metadata-action's `type=semver` cannot parse on its own.
       - name: Prepare version tags
         id: version-tags
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
         run: |
           set -euo pipefail
 
-          if [ -n "${{ inputs.version }}" ]; then
-            VERSION="${{ inputs.version }}"
-          elif [ -n "${{ inputs.tag_name }}" ]; then
-            VERSION="${{ inputs.tag_name }}"
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
+          elif [ -n "$INPUT_TAG_NAME" ]; then
+            VERSION="$INPUT_TAG_NAME"
           elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
             VERSION="$GITHUB_REF_NAME"
           else
@@ -154,41 +112,229 @@ jobs:
             echo "::notice::No release version resolved - tagging by sha only."
           fi
 
-      - name: Extract metadata (tags, labels)
+  build:
+    name: build (${{ matrix.target.name }}, ${{ matrix.platform.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      # Let the other legs finish so one failure shows every broken arch; the
+      # publish job needs all of them anyway, so nothing is tagged regardless.
+      fail-fast: false
+      matrix:
+        target:
+          - name: monolith
+            image-suffix: ''
+            title: Inventoryware Monolithic Container
+            description: Monolithic Docker container with PocketBase, Next.js, and Background Worker
+          - name: webapp
+            image-suffix: '-webapp'
+            title: Inventoryware Webapp Container
+            description: Webapp container (Next.js)
+          - name: pocketbase
+            image-suffix: '-pocketbase'
+            title: Inventoryware PocketBase Container
+            description: PocketBase container with custom hooks and migrations
+        platform:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag_name || github.ref }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same tag set as the publish job, so the per-platform images carry the
+      # same OCI labels (version included) as before the split.
+      - name: Extract metadata (labels)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}${{ matrix.target.image-suffix }}
+          tags: |
+            type=raw,value=${{ needs.prepare.outputs.version }},enable=${{ needs.prepare.outputs.has_version == 'true' }}
+            type=sha,prefix=sha-
+          labels: |
+            org.opencontainers.image.title=${{ matrix.target.title }}
+            org.opencontainers.image.description=${{ matrix.target.description }}
+            org.opencontainers.image.vendor=${{ github.repository_owner }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./docker/Dockerfile
+          target: ${{ matrix.target.name }}
+          platforms: linux/${{ matrix.platform.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}${{ matrix.target.image-suffix }},push-by-digest=true,name-canonical=true,push=true
+          # One cache scope per target and arch: the two arches produce
+          # different layers, and sharing a scope would have them evict each
+          # other's entries.
+          cache-from: type=gha,scope=${{ matrix.target.name }}-${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target.name }}-${{ matrix.platform.arch }}
+          build-args: |
+            POCKETBASE_VERSION=0.39.9
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.target.name }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: publish (${{ matrix.target.name }})
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - name: monolith
+            image-suffix: ''
+            title: Inventoryware Monolithic Container
+            description: Monolithic Docker container with PocketBase, Next.js, and Background Worker
+          - name: webapp
+            image-suffix: '-webapp'
+            title: Inventoryware Webapp Container
+            description: Webapp container (Next.js)
+          - name: pocketbase
+            image-suffix: '-pocketbase'
+            title: Inventoryware PocketBase Container
+            description: PocketBase container with custom hooks and migrations
+    env:
+      # Job-level env cannot read the workflow env context, hence the literal.
+      GHCR_IMAGE: ghcr.io/${{ github.repository }}${{ matrix.target.image-suffix }}
+    steps:
+      # Only the monolith needs the tree (CHANGELOG.md for Docker Hub).
+      - name: Checkout repository
+        if: matrix.target.name == 'monolith'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag_name || github.ref }}
+
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-${{ matrix.target.name }}-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Docker Hub carries the monolith only; the split images go to GHCR alone.
+      - name: Resolve Docker Hub target
+        id: dockerhub
+        env:
+          TARGET: ${{ matrix.target.name }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_NAMESPACE: ${{ env.DOCKERHUB_NAMESPACE }}
+          DOCKERHUB_REGISTRY: ${{ env.DOCKERHUB_REGISTRY }}
+        run: |
+          # Namespace defaults to the login user when the variable is unset.
+          NAMESPACE="${DOCKERHUB_NAMESPACE:-$DOCKERHUB_USERNAME}"
+          # Docker Hub repos are single-segment, so mirror the GHCR name only.
+          REPO="${GITHUB_REPOSITORY##*/}"
+
+          if [ "$TARGET" = "monolith" ] && [ -n "$DOCKERHUB_TOKEN" ] && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$NAMESPACE" ]; then
+            DOCKERHUB_IMAGE="$DOCKERHUB_REGISTRY/$NAMESPACE/$REPO"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            DOCKERHUB_IMAGE=""
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            if [ "$TARGET" = "monolith" ]; then
+              echo "::notice::Docker Hub credentials not configured - publishing to ${REGISTRY:-ghcr.io} only."
+            fi
+          fi
+
+          echo "image=$DOCKERHUB_IMAGE" >> "$GITHUB_OUTPUT"
+          # peter-evans/dockerhub-description wants namespace/name, no registry.
+          echo "repository=${DOCKERHUB_IMAGE#"$DOCKERHUB_REGISTRY/"}" >> "$GITHUB_OUTPUT"
+
+          # Newline-separated list consumed by docker/metadata-action.
+          {
+            echo "images<<__EOF__"
+            echo "$GHCR_IMAGE"
+            if [ -n "$DOCKERHUB_IMAGE" ]; then echo "$DOCKERHUB_IMAGE"; fi
+            echo "__EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        if: steps.dockerhub.outputs.enabled == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.DOCKERHUB_REGISTRY }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract metadata (tags)
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ steps.dockerhub.outputs.images }}
           tags: |
-            # Version tags, resolved above from the input or the git ref
-            type=raw,value=${{ steps.version-tags.outputs.version }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            type=raw,value=${{ steps.version-tags.outputs.minor }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            type=raw,value=${{ steps.version-tags.outputs.major }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
+            # Version tags, resolved in the prepare job from the input or the git ref
+            type=raw,value=${{ needs.prepare.outputs.version }},enable=${{ needs.prepare.outputs.has_version == 'true' }}
+            type=raw,value=${{ needs.prepare.outputs.minor }},enable=${{ needs.prepare.outputs.has_version == 'true' }}
+            type=raw,value=${{ needs.prepare.outputs.major }},enable=${{ needs.prepare.outputs.has_version == 'true' }}
             # Tag as latest whenever a real version was resolved
-            type=raw,value=latest,enable=${{ steps.version-tags.outputs.has_version == 'true' }}
+            type=raw,value=latest,enable=${{ needs.prepare.outputs.has_version == 'true' }}
             # Tag with sha for traceability
             type=sha,prefix=sha-
-          labels: |
-            org.opencontainers.image.title=Inventoryware Monolithic Container
-            org.opencontainers.image.description=Monolithic Docker container with PocketBase, Next.js, and Background Worker
-            org.opencontainers.image.vendor=${{ github.repository_owner }}
 
-      - name: Build and push Docker image
-        id: build-push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./docker/Dockerfile
-          target: monolith
-          builder: ${{ steps.buildx.outputs.name }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=monolith
-          cache-to: type=gha,mode=max,scope=monolith
-          build-args: |
-            POCKETBASE_VERSION=0.39.9
+      # The per-arch images were pushed to GHCR untagged; this writes one
+      # manifest list over both and applies every tag, in every registry.
+      - name: Create multi-arch manifest and push tags
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          set -euo pipefail
+          tags=$(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          sources=$(printf "$GHCR_IMAGE@sha256:%s " *)
+          # shellcheck disable=SC2086
+          docker buildx imagetools create $tags $sources
+
+      - name: Inspect image
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: docker buildx imagetools inspect "$GHCR_IMAGE:$VERSION"
 
       # Compose the Docker Hub overview from only the most recent release
       # section of the changelog. Pushing the full changelog would eventually
@@ -225,269 +371,27 @@ jobs:
           readme-filepath: ./DOCKERHUB_README.md
 
       - name: Generate build summary
+        env:
+          TARGET: ${{ matrix.target.name }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DOCKERHUB_IMAGE: ${{ steps.dockerhub.outputs.image }}
         run: |
-          echo "## Docker Build Summary (monolith)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Image Details" >> $GITHUB_STEP_SUMMARY
-          echo "- **Registries:** ${{ env.REGISTRY }}${{ steps.dockerhub.outputs.enabled == 'true' && format(', {0}', env.DOCKERHUB_REGISTRY) || '' }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Image:** ${{ env.IMAGE_NAME }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Platforms:** linux/amd64, linux/arm64" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Tags" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Deployment" >> $GITHUB_STEP_SUMMARY
-          echo '```bash' >> $GITHUB_STEP_SUMMARY
-          echo "docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest" >> $GITHUB_STEP_SUMMARY
-          if [ -n "${{ steps.dockerhub.outputs.image }}" ]; then
-            echo "docker pull ${{ steps.dockerhub.outputs.image }}:latest" >> $GITHUB_STEP_SUMMARY
-          fi
-          echo '```' >> $GITHUB_STEP_SUMMARY
-
-  # The split images are published to GHCR only - Docker Hub carries the
-  # monolith alone, so these jobs have no Docker Hub login or image name.
-  build-webapp:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag_name || github.ref }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-        with:
-          platforms: linux/amd64,linux/arm64
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-        id: buildx
-        with:
-          platforms: linux/amd64,linux/arm64
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Resolve the release version, in precedence order: the `version` input
-      # (release-please passes it), the `tag_name` input, then the git ref when
-      # a release publish or tag push triggered this run. Deriving from the ref
-      # is what makes every entry point emit the same tags -- release-please
-      # tags are component-prefixed (inventory-ware-v1.2.3), which
-      # docker/metadata-action's `type=semver` cannot parse on its own.
-      - name: Prepare version tags
-        id: version-tags
-        run: |
-          set -euo pipefail
-
-          if [ -n "${{ inputs.version }}" ]; then
-            VERSION="${{ inputs.version }}"
-          elif [ -n "${{ inputs.tag_name }}" ]; then
-            VERSION="${{ inputs.tag_name }}"
-          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            VERSION="$GITHUB_REF_NAME"
-          else
-            VERSION=""
-          fi
-
-          # inventory-ware-v1.2.3 -> v1.2.3 -> 1.2.3; a bare v1.2.3 also works.
-          VERSION="${VERSION#"${GITHUB_REPOSITORY##*/}-"}"
-          VERSION="${VERSION#v}"
-
-          # Anything that is not a real version (a branch dispatch, a stray
-          # tag) leaves has_version=false, so the build is tagged by sha alone.
-          if printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'; then
-            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-            echo "major=${VERSION%%.*}" >> "$GITHUB_OUTPUT"
-            echo "minor=$(echo "$VERSION" | cut -d. -f1-2)" >> "$GITHUB_OUTPUT"
-            echo "has_version=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_version=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No release version resolved - tagging by sha only."
-          fi
-
-      - name: Extract metadata (tags, labels)
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-webapp
-          tags: |
-            # Version tags, resolved above from the input or the git ref
-            type=raw,value=${{ steps.version-tags.outputs.version }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            type=raw,value=${{ steps.version-tags.outputs.minor }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            type=raw,value=${{ steps.version-tags.outputs.major }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            # Tag as latest whenever a real version was resolved
-            type=raw,value=latest,enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            # Tag with sha for traceability
-            type=sha,prefix=sha-
-          labels: |
-            org.opencontainers.image.title=Inventoryware Webapp Container
-            org.opencontainers.image.description=Webapp container (Next.js)
-            org.opencontainers.image.vendor=${{ github.repository_owner }}
-
-      - name: Build and push Docker image
-        id: build-push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./docker/Dockerfile
-          target: webapp
-          builder: ${{ steps.buildx.outputs.name }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=webapp
-          cache-to: type=gha,mode=max,scope=webapp
-          build-args: |
-            POCKETBASE_VERSION=0.39.9
-
-      - name: Generate build summary
-        run: |
-          echo "## Docker Build Summary (webapp)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Image Details" >> $GITHUB_STEP_SUMMARY
-          echo "- **Registries:** ${{ env.REGISTRY }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Image:** ${{ env.IMAGE_NAME }}-webapp" >> $GITHUB_STEP_SUMMARY
-          echo "- **Platforms:** linux/amd64, linux/arm64" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Tags" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Deployment" >> $GITHUB_STEP_SUMMARY
-          echo '```bash' >> $GITHUB_STEP_SUMMARY
-          echo "docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-webapp:latest" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-
-  build-pocketbase:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag_name || github.ref }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-        with:
-          platforms: linux/amd64,linux/arm64
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-        id: buildx
-        with:
-          platforms: linux/amd64,linux/arm64
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Resolve the release version, in precedence order: the `version` input
-      # (release-please passes it), the `tag_name` input, then the git ref when
-      # a release publish or tag push triggered this run. Deriving from the ref
-      # is what makes every entry point emit the same tags -- release-please
-      # tags are component-prefixed (inventory-ware-v1.2.3), which
-      # docker/metadata-action's `type=semver` cannot parse on its own.
-      - name: Prepare version tags
-        id: version-tags
-        run: |
-          set -euo pipefail
-
-          if [ -n "${{ inputs.version }}" ]; then
-            VERSION="${{ inputs.version }}"
-          elif [ -n "${{ inputs.tag_name }}" ]; then
-            VERSION="${{ inputs.tag_name }}"
-          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            VERSION="$GITHUB_REF_NAME"
-          else
-            VERSION=""
-          fi
-
-          # inventory-ware-v1.2.3 -> v1.2.3 -> 1.2.3; a bare v1.2.3 also works.
-          VERSION="${VERSION#"${GITHUB_REPOSITORY##*/}-"}"
-          VERSION="${VERSION#v}"
-
-          # Anything that is not a real version (a branch dispatch, a stray
-          # tag) leaves has_version=false, so the build is tagged by sha alone.
-          if printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'; then
-            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-            echo "major=${VERSION%%.*}" >> "$GITHUB_OUTPUT"
-            echo "minor=$(echo "$VERSION" | cut -d. -f1-2)" >> "$GITHUB_OUTPUT"
-            echo "has_version=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_version=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No release version resolved - tagging by sha only."
-          fi
-
-      - name: Extract metadata (tags, labels)
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-pocketbase
-          tags: |
-            # Version tags, resolved above from the input or the git ref
-            type=raw,value=${{ steps.version-tags.outputs.version }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            type=raw,value=${{ steps.version-tags.outputs.minor }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            type=raw,value=${{ steps.version-tags.outputs.major }},enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            # Tag as latest whenever a real version was resolved
-            type=raw,value=latest,enable=${{ steps.version-tags.outputs.has_version == 'true' }}
-            # Tag with sha for traceability
-            type=sha,prefix=sha-
-          labels: |
-            org.opencontainers.image.title=Inventoryware PocketBase Container
-            org.opencontainers.image.description=PocketBase container with custom hooks and migrations
-            org.opencontainers.image.vendor=${{ github.repository_owner }}
-
-      - name: Build and push Docker image
-        id: build-push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./docker/Dockerfile
-          target: pocketbase
-          builder: ${{ steps.buildx.outputs.name }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=pocketbase
-          cache-to: type=gha,mode=max,scope=pocketbase
-          build-args: |
-            POCKETBASE_VERSION=0.39.9
-
-      - name: Generate build summary
-        run: |
-          echo "## Docker Build Summary (pocketbase)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Image Details" >> $GITHUB_STEP_SUMMARY
-          echo "- **Registries:** ${{ env.REGISTRY }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Image:** ${{ env.IMAGE_NAME }}-pocketbase" >> $GITHUB_STEP_SUMMARY
-          echo "- **Platforms:** linux/amd64, linux/arm64" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Tags" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Deployment" >> $GITHUB_STEP_SUMMARY
-          echo '```bash' >> $GITHUB_STEP_SUMMARY
-          echo "docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-pocketbase:latest" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Docker Build Summary ($TARGET)"
+            echo
+            echo "### Image Details"
+            echo "- **Registries:** $REGISTRY${DOCKERHUB_IMAGE:+, $DOCKERHUB_REGISTRY}"
+            echo "- **Image:** ${GHCR_IMAGE#"$REGISTRY/"}"
+            echo "- **Platforms:** linux/amd64, linux/arm64 (built natively)"
+            echo
+            echo "### Tags"
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+            echo
+            echo "### Deployment"
+            echo '```bash'
+            echo "docker pull $GHCR_IMAGE:latest"
+            if [ -n "$DOCKERHUB_IMAGE" ]; then echo "docker pull $DOCKERHUB_IMAGE:latest"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
