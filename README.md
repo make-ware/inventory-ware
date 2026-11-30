@@ -306,11 +306,22 @@ yarn workspace shared migrate:status
 
 ## Contributing
 
+**[Open an issue](https://github.com/make-ware/inventory-ware/issues/new) first** — for bug reports *and* for new feature requests —
+before starting work on a pull request. New issues are monitored daily, so
+you'll usually get a response quickly. Agreeing on the problem and the approach
+in the issue avoids spending time on a PR that doesn't fit the project's
+direction.
+
+Once the issue is discussed:
+
 1. Fork the repository
 2. Create a feature branch
 3. Make your changes
-4. Test locally with `yarn dev`
-5. Submit a pull request
+4. Run `yarn precommit` (format, lint, typecheck and tests) and test locally with `yarn dev`
+5. Submit a pull request that references the issue (e.g. `Closes #123`), with a
+   [Conventional Commit](https://www.conventionalcommits.org/) title such as
+   `feat(items): …` or `fix(print): …` — PRs are squash-merged and the title
+   becomes the changelog entry
 
 ## License
 
