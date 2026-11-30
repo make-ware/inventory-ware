@@ -146,6 +146,44 @@ export async function generateLabel({
          ${labelIdEl}
        </svg>
      `;
+  } else if (format === 'dymo-30334') {
+    // Dymo 30334 multi-purpose label, 2-1/4" x 1-1/4", printed landscape on a
+    // LabelWriter 450. viewBox 0 0 225 125 (1 unit = 0.01in); QR occupies
+    // 6..106 x 12..112, text starts at x=114 with a 6-unit right margin
+    // (maxWidth 105). All black: the printer is 1-bit thermal, so grey would
+    // only dither.
+    const nameText = renderTextElement(
+      fitTextLines(rawLabelText, {
+        maxWidth: 105,
+        fontSize: 14,
+        bold: true,
+        maxLines: 3,
+      }),
+      {
+        x: 114,
+        yPositions: [30, 47, 64],
+        fontSize: 14,
+        bold: true,
+      }
+    );
+    const subTextEl = renderTextElement(
+      fitTextLines(subText, { maxWidth: 105, fontSize: 9 }),
+      { x: 114, yPositions: [88], fontSize: 9 }
+    );
+    const labelIdEl = renderTextElement(
+      fitTextLines(`ID: ${labelId}`, { maxWidth: 105, fontSize: 7 }),
+      { x: 114, yPositions: [106], fontSize: 7 }
+    );
+    fullSvg = `
+       <svg viewBox="0 0 225 125" xmlns="http://www.w3.org/2000/svg" style="background: white;">
+         <g transform="translate(6, 12)">
+           ${qrSvg.replace('<svg', '<svg width="100" height="100"')}
+         </g>
+         ${nameText}
+         ${subTextEl}
+         ${labelIdEl}
+       </svg>
+     `;
   } else {
     // QR Only
     fullSvg = qrSvg;

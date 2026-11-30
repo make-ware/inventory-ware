@@ -13,7 +13,7 @@ const log = createLogger('api-next/labels/generate');
 const requestSchema = z.object({
   targetId: z.string(),
   targetType: z.enum(LABEL_TARGET_TYPES),
-  format: z.enum(['shipping-4x6', 'address-30x100', 'qr-only']),
+  format: z.enum(['shipping-4x6', 'address-30x100', 'dymo-30334', 'qr-only']),
 });
 
 export async function POST(req: NextRequest) {
