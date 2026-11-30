@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/make-ware/inventory-ware/compare/inventory-ware-v0.9.0...inventory-ware-v0.10.0) (2026-11-30)
+
+
+### Features
+
+* **print:** add Dymo 30334 (2.25x1.25in) label format ([#75](https://github.com/make-ware/inventory-ware/issues/75)) ([8cc311f](https://github.com/make-ware/inventory-ware/commit/8cc311fd84aecf789e9c125d062031a4c196a3b4))
+
 ## [0.9.0](https://github.com/make-ware/inventory-ware/compare/inventory-ware-v0.8.0...inventory-ware-v0.9.0) (2026-09-22)
 
 
