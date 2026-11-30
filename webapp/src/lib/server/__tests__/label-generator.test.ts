@@ -222,6 +222,28 @@ describe('generateLabel', () => {
     });
   });
 
+  describe('dymo-30334', () => {
+    it('renders a 2.25x1.25 in label with the name wrapped beside the QR', async () => {
+      const { svg } = await generateLabel({
+        targetId: 'item0123456789a',
+        targetType: 'item',
+        format: 'dymo-30334',
+        pb,
+      });
+
+      expect(svg).toContain('viewBox="0 0 225 125"');
+      const nameLines = tspans(svg).filter((t) => [30, 47, 64].includes(t.y));
+      expect(nameLines.length).toBeGreaterThan(0);
+      expect(nameLines.length).toBeLessThanOrEqual(3);
+      for (const line of tspans(svg)) {
+        expect(line.x).toBe(114);
+      }
+      expect(svg).toContain(`ID: ${FIXED_LABEL_ID}`);
+      expect(svg).not.toContain('fill="#666"');
+      expect(mockLabelCreate.mock.calls[0][0].format).toBe('dymo-30334');
+    });
+  });
+
   it('escapes XML metacharacters in names', async () => {
     mockItemGetById.mockResolvedValue({
       id: 'item0123456789a',

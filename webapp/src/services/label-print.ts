@@ -13,7 +13,8 @@
 import type { LabelTargetType } from '@project/shared';
 import { escapeHtml } from '@/services/print-summary';
 
-export type LabelFormat = 'shipping-4x6' | 'address-30x100' | 'qr-only';
+export type LabelFormat =
+  'shipping-4x6' | 'address-30x100' | 'dymo-30334' | 'qr-only';
 
 export type { LabelTargetType };
 
@@ -22,6 +23,7 @@ export const DEFAULT_LABEL_FORMAT: LabelFormat = 'shipping-4x6';
 export const LABEL_FORMATS: { value: LabelFormat; label: string }[] = [
   { value: 'shipping-4x6', label: 'Shipping 4×6 in' },
   { value: 'address-30x100', label: 'Address 30×100 mm' },
+  { value: 'dymo-30334', label: 'Dymo 30334 2¼×1¼ in (LabelWriter 450)' },
   { value: 'qr-only', label: 'QR only' },
 ];
 
@@ -73,6 +75,9 @@ export function labelPageStyle(format: string): string {
   }
   if (format === 'address-30x100') {
     return '@page { size: 100mm 30mm; margin: 0; }';
+  }
+  if (format === 'dymo-30334') {
+    return '@page { size: 2.25in 1.25in; margin: 0; }';
   }
   return '';
 }
