@@ -66,9 +66,10 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/.yarn ./.yarn
 COPY --from=pbbin /app/pocketbase/pocketbase ./pocketbase/pocketbase
 
-# Copy workspace files
+# Copy workspace files. `shared` is copied and built before `webapp` is copied,
+# so a webapp-only change reuses the cached shared build layer.
 COPY package.json yarn.lock .yarnrc.yml* ./
-COPY webapp ./webapp
+COPY webapp/package.json ./webapp/package.json
 COPY shared ./shared
 COPY pocketbase/pb_hooks ./pocketbase/pb_hooks
 COPY pocketbase/pb_migrations ./pocketbase/pb_migrations
@@ -78,10 +79,14 @@ COPY cli/package.json ./cli/package.json
 # Build shared package first (required by webapp)
 RUN yarn workspace @project/shared build
 
-# Build Next.js application
+COPY webapp ./webapp
+
+# Build Next.js application. The build cache in .next/cache is only useful to
+# a later `next build`, not at runtime, so it is dropped rather than shipped
+# (and pushed) in every image.
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_PUBLIC_POCKETBASE_URL=${NEXT_PUBLIC_POCKETBASE_URL}
-RUN yarn workspace @project/webapp build
+RUN yarn workspace @project/webapp build && rm -rf webapp/.next/cache
 
 # Ensure pb_migrations exists
 RUN mkdir -p /app/pocketbase/pb_migrations
