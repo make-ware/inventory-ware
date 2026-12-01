@@ -8,6 +8,7 @@ import {
   LABEL_TARGET_FIELDS,
   generateLabelId,
 } from '@project/shared';
+import { localIsoDate } from '@/services/label-print';
 import { escapeXml, fitTextLines, renderTextElement } from './svg-text';
 
 interface GenerateLabelOptions {
@@ -15,6 +16,12 @@ interface GenerateLabelOptions {
   targetType: LabelTargetType;
   format: string;
   pb: TypedPocketBase;
+  /**
+   * The print date as `YYYY-MM-DD`, from the caller's clock. The browser
+   * sends its own local date, because the server usually runs on UTC and
+   * would stamp an evening print with tomorrow's date.
+   */
+  printedOn?: string;
 }
 
 interface GenerateLabelResult {
@@ -27,26 +34,45 @@ export async function generateLabel({
   targetType,
   format,
   pb,
+  printedOn = localIsoDate(new Date()),
 }: GenerateLabelOptions): Promise<GenerateLabelResult> {
   // 1. Fetch target data
   let rawLabelText = '';
   let subText = '';
+  // Extra context for formats with room for it: what the thing is, and
+  // where it lives. Both may be empty.
+  let detailText = '';
+  let locationText = '';
   if (targetType === 'item') {
-    const item = await new ItemMutator(pb).getById(targetId);
+    const item = await new ItemMutator(pb).getById(targetId, 'ContainerRef');
     if (!item) throw new Error('Item not found');
     rawLabelText = item.itemLabel || item.itemName || 'Item';
     subText = item.id;
+    detailText = [item.categoryFunctional, item.categorySpecific]
+      .filter(Boolean)
+      .join(' › ');
+    if (!detailText) detailText = item.itemType || '';
+    if (item.itemManufacturer) {
+      detailText = detailText
+        ? `${item.itemManufacturer} · ${detailText}`
+        : item.itemManufacturer;
+    }
+    const containerLabel = item.expand?.ContainerRef?.containerLabel;
+    if (containerLabel) locationText = `In: ${containerLabel}`;
   } else if (targetType === 'container') {
     const container = await new ContainerMutator(pb).getById(targetId);
     if (!container) throw new Error('Container not found');
     rawLabelText = container.containerLabel || 'Container';
     subText = container.id;
+    detailText = 'Container';
+    locationText = container.containerNotes?.split('\n')[0]?.trim() ?? '';
   } else {
     // An image has no name of its own, so the label carries its file name.
     const image = await new ImageMutator(pb).getById(targetId);
     if (!image) throw new Error('Image not found');
     rawLabelText = image.file || 'Image';
     subText = image.id;
+    detailText = 'Image';
   }
 
   // 2. Pre-generate the record id. Labels are immutable (updateRule: null),
@@ -146,42 +172,54 @@ export async function generateLabel({
          ${labelIdEl}
        </svg>
      `;
-  } else if (format === 'dymo-30334') {
-    // Dymo 30334 multi-purpose label, 2-1/4" x 1-1/4", printed landscape on a
-    // LabelWriter 450. viewBox 0 0 225 125 (1 unit = 0.01in); QR occupies
-    // 6..106 x 12..112, text starts at x=114 with a 6-unit right margin
-    // (maxWidth 105). All black: the printer is 1-bit thermal, so grey would
-    // only dither.
+  } else if (format === 'small-57x32') {
+    // Small multi-purpose label, 57mm x 32mm landscape (e.g. Dymo 30334 on a
+    // LabelWriter). viewBox 0 0 570 310 (1 unit = 0.1mm) — 1mm shorter than
+    // the 32mm page, because an SVG that exactly fills the page rounds over
+    // and spills a blank second page per label. QR occupies 15..265 x 30..280;
+    // the text column starts at x=280 with a 15-unit right margin (maxWidth
+    // 275) and stacks: name (2 lines), detail, location, then the print date,
+    // record id and label id in small type. Empty lines render as nothing,
+    // so the slots stay fixed. All black: thermal printers are 1-bit, so grey
+    // would only dither.
+    const col = { x: 280, maxWidth: 275 };
+    // A short tag says which collection the record id belongs to, since the
+    // three ids look alike.
+    const idPrefix = { item: 'itid', container: 'coid', image: 'imid' }[
+      targetType
+    ];
+    const line = (
+      text: string,
+      y: number,
+      fontSize: number,
+      bold = false
+    ): string =>
+      text
+        ? renderTextElement(
+            fitTextLines(text, { maxWidth: col.maxWidth, fontSize, bold }),
+            { x: col.x, yPositions: [y], fontSize, bold }
+          )
+        : '';
     const nameText = renderTextElement(
       fitTextLines(rawLabelText, {
-        maxWidth: 105,
-        fontSize: 14,
+        maxWidth: col.maxWidth,
+        fontSize: 36,
         bold: true,
-        maxLines: 3,
+        maxLines: 2,
       }),
-      {
-        x: 114,
-        yPositions: [30, 47, 64],
-        fontSize: 14,
-        bold: true,
-      }
-    );
-    const subTextEl = renderTextElement(
-      fitTextLines(subText, { maxWidth: 105, fontSize: 9 }),
-      { x: 114, yPositions: [88], fontSize: 9 }
-    );
-    const labelIdEl = renderTextElement(
-      fitTextLines(`ID: ${labelId}`, { maxWidth: 105, fontSize: 7 }),
-      { x: 114, yPositions: [106], fontSize: 7 }
+      { x: col.x, yPositions: [62, 104], fontSize: 36, bold: true }
     );
     fullSvg = `
-       <svg viewBox="0 0 225 125" xmlns="http://www.w3.org/2000/svg" style="background: white;">
-         <g transform="translate(6, 12)">
-           ${qrSvg.replace('<svg', '<svg width="100" height="100"')}
+       <svg viewBox="0 0 570 310" xmlns="http://www.w3.org/2000/svg" style="background: white;">
+         <g transform="translate(15, 30)">
+           ${qrSvg.replace('<svg', '<svg width="250" height="250"')}
          </g>
          ${nameText}
-         ${subTextEl}
-         ${labelIdEl}
+         ${line(detailText, 144, 23)}
+         ${line(locationText, 176, 23, true)}
+         ${line(`Printed ${printedOn}`, 218, 18)}
+         ${line(`${idPrefix}: ${subText}`, 244, 18)}
+         ${line(`Label: ${labelId}`, 270, 18)}
        </svg>
      `;
   } else {

@@ -372,6 +372,7 @@ describe('printLabels', () => {
         targetId: id,
         targetType: 'image',
         format: 'qr-only',
+        printedOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       });
     }
     expect(progress).toEqual([

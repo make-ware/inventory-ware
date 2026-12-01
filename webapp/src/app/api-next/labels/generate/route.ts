@@ -13,7 +13,11 @@ const log = createLogger('api-next/labels/generate');
 const requestSchema = z.object({
   targetId: z.string(),
   targetType: z.enum(LABEL_TARGET_TYPES),
-  format: z.enum(['shipping-4x6', 'address-30x100', 'dymo-30334', 'qr-only']),
+  format: z.enum(['shipping-4x6', 'address-30x100', 'small-57x32', 'qr-only']),
+  printedOn: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -31,13 +35,15 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { targetId, targetType, format } = requestSchema.parse(body);
+    const { targetId, targetType, format, printedOn } =
+      requestSchema.parse(body);
 
     const result = await generateLabel({
       targetId,
       targetType,
       format,
       pb,
+      printedOn,
     });
 
     log.info('label generated', { targetId, targetType, format });

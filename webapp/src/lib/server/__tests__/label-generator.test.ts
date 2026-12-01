@@ -222,25 +222,77 @@ describe('generateLabel', () => {
     });
   });
 
-  describe('dymo-30334', () => {
-    it('renders a 2.25x1.25 in label with the name wrapped beside the QR', async () => {
-      const { svg } = await generateLabel({
-        targetId: 'item0123456789a',
-        targetType: 'item',
-        format: 'dymo-30334',
+  describe('small-57x32', () => {
+    const generate = (targetType: 'item' | 'container' | 'image', id: string) =>
+      generateLabel({
+        targetId: id,
+        targetType,
+        format: 'small-57x32',
         pb,
+        printedOn: '2026-11-30',
       });
+    const textAt = (svg: string, y: number) =>
+      tspans(svg)
+        .filter((t) => t.y === y)
+        .map((t) => t.content);
 
-      expect(svg).toContain('viewBox="0 0 225 125"');
-      const nameLines = tspans(svg).filter((t) => [30, 47, 64].includes(t.y));
+    it('renders a 57x32 mm label, 1mm short of the page, with the name wrapped beside the QR', async () => {
+      const { svg } = await generate('item', 'item0123456789a');
+
+      expect(svg).toContain('viewBox="0 0 570 310"');
+      const nameLines = tspans(svg).filter((t) => [62, 104].includes(t.y));
       expect(nameLines.length).toBeGreaterThan(0);
-      expect(nameLines.length).toBeLessThanOrEqual(3);
+      expect(nameLines.length).toBeLessThanOrEqual(2);
       for (const line of tspans(svg)) {
-        expect(line.x).toBe(114);
+        expect(line.x).toBe(280);
       }
-      expect(svg).toContain(`ID: ${FIXED_LABEL_ID}`);
+      expect(textAt(svg, 218)).toEqual(['Printed 2026-11-30']);
+      expect(textAt(svg, 244)).toEqual(['itid: item0123456789a']);
+      expect(textAt(svg, 270)).toEqual([`Label: ${FIXED_LABEL_ID}`]);
       expect(svg).not.toContain('fill="#666"');
-      expect(mockLabelCreate.mock.calls[0][0].format).toBe('dymo-30334');
+      expect(mockLabelCreate.mock.calls[0][0].format).toBe('small-57x32');
+    });
+
+    it("shows an item's manufacturer, category and container", async () => {
+      mockItemGetById.mockResolvedValue({
+        id: 'item0123456789a',
+        itemLabel: 'Drill',
+        itemManufacturer: 'Acme',
+        categoryFunctional: 'Tools',
+        categorySpecific: 'Power',
+        itemType: 'drill',
+        expand: { ContainerRef: { containerLabel: 'Bin 4' } },
+      });
+      const { svg } = await generate('item', 'item0123456789a');
+
+      expect(mockItemGetById).toHaveBeenCalledWith(
+        'item0123456789a',
+        'ContainerRef'
+      );
+      expect(textAt(svg, 144)).toEqual(['Acme · Tools › Power']);
+      expect(textAt(svg, 176)).toEqual(['In: Bin 4']);
+    });
+
+    it('leaves the location line out for an item in no container', async () => {
+      const { svg } = await generate('item', 'item0123456789a');
+      expect(textAt(svg, 176)).toEqual([]);
+    });
+
+    it('tags an image id with imid', async () => {
+      const { svg } = await generate('image', 'img00123456789a');
+      expect(textAt(svg, 244)).toEqual(['imid: img00123456789a']);
+    });
+
+    it("shows a container's first line of notes", async () => {
+      mockContainerGetById.mockResolvedValue({
+        id: 'cont0123456789a',
+        containerLabel: 'Garage shelf',
+        containerNotes: 'Top shelf, left side\nmore detail',
+      });
+      const { svg } = await generate('container', 'cont0123456789a');
+      expect(textAt(svg, 144)).toEqual(['Container']);
+      expect(textAt(svg, 176)).toEqual(['Top shelf, left side']);
+      expect(textAt(svg, 244)).toEqual(['coid: cont0123456789a']);
     });
   });
 
