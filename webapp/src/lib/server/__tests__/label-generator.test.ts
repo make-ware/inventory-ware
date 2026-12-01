@@ -236,19 +236,27 @@ describe('generateLabel', () => {
         .filter((t) => t.y === y)
         .map((t) => t.content);
 
-    it('renders a 57x32 mm label, 1mm short of the page, with the name wrapped beside the QR', async () => {
+    it('renders a 57x32 mm label, 1mm short of the page, with the name across the top', async () => {
       const { svg } = await generate('item', 'item0123456789a');
 
       expect(svg).toContain('viewBox="0 0 570 310"');
-      const nameLines = tspans(svg).filter((t) => [62, 104].includes(t.y));
+      const nameLines = tspans(svg).filter((t) => [42, 84].includes(t.y));
       expect(nameLines.length).toBeGreaterThan(0);
       expect(nameLines.length).toBeLessThanOrEqual(2);
-      for (const line of tspans(svg)) {
-        expect(line.x).toBe(280);
+      for (const line of nameLines) {
+        expect(line.x).toBe(15);
       }
-      expect(textAt(svg, 218)).toEqual(['Printed 2026-11-30']);
-      expect(textAt(svg, 244)).toEqual(['itid: item0123456789a']);
-      expect(textAt(svg, 270)).toEqual([`Label: ${FIXED_LABEL_ID}`]);
+      // Everything else sits in the column beside the QR, and no id line
+      // needed squeezing (textLength) to fit at its larger size.
+      for (const line of tspans(svg).filter((t) => ![42, 84].includes(t.y))) {
+        expect(line.x).toBe(225);
+      }
+      for (const y of [212, 248, 284]) {
+        expect(tspans(svg).find((t) => t.y === y)?.textLength).toBeUndefined();
+      }
+      expect(textAt(svg, 212)).toEqual(['Printed 2026-11-30']);
+      expect(textAt(svg, 248)).toEqual(['ID: item0123456789a']);
+      expect(textAt(svg, 284)).toEqual([`Label: ${FIXED_LABEL_ID}`]);
       expect(svg).not.toContain('fill="#666"');
       expect(mockLabelCreate.mock.calls[0][0].format).toBe('small-57x32');
     });
@@ -269,18 +277,13 @@ describe('generateLabel', () => {
         'item0123456789a',
         'ContainerRef'
       );
-      expect(textAt(svg, 144)).toEqual(['Acme · Tools › Power']);
-      expect(textAt(svg, 176)).toEqual(['In: Bin 4']);
+      expect(textAt(svg, 130)).toEqual(['Acme · Tools › Power']);
+      expect(textAt(svg, 168)).toEqual(['In: Bin 4']);
     });
 
     it('leaves the location line out for an item in no container', async () => {
       const { svg } = await generate('item', 'item0123456789a');
-      expect(textAt(svg, 176)).toEqual([]);
-    });
-
-    it('tags an image id with imid', async () => {
-      const { svg } = await generate('image', 'img00123456789a');
-      expect(textAt(svg, 244)).toEqual(['imid: img00123456789a']);
+      expect(textAt(svg, 168)).toEqual([]);
     });
 
     it("shows a container's first line of notes", async () => {
@@ -290,9 +293,9 @@ describe('generateLabel', () => {
         containerNotes: 'Top shelf, left side\nmore detail',
       });
       const { svg } = await generate('container', 'cont0123456789a');
-      expect(textAt(svg, 144)).toEqual(['Container']);
-      expect(textAt(svg, 176)).toEqual(['Top shelf, left side']);
-      expect(textAt(svg, 244)).toEqual(['coid: cont0123456789a']);
+      expect(textAt(svg, 130)).toEqual(['Container']);
+      expect(textAt(svg, 168)).toEqual(['Top shelf, left side']);
+      expect(textAt(svg, 248)).toEqual(['ID: cont0123456789a']);
     });
   });
 
