@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/make-ware/inventory-ware/compare/inventory-ware-v0.11.1...inventory-ware-v0.12.0) (2026-12-01)
+
+
+### Features
+
+* **print:** QR quick links at /i/&lt;id&gt; with origin checks ([#82](https://github.com/make-ware/inventory-ware/issues/82)) ([a3bdf4d](https://github.com/make-ware/inventory-ware/commit/a3bdf4d2c9f10d9de4fc517f5e2612a1ff5d8aa7))
+
 ## [0.11.1](https://github.com/make-ware/inventory-ware/compare/inventory-ware-v0.11.0...inventory-ware-v0.11.1) (2026-12-01)
 
 
