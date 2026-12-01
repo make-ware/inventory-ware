@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/make-ware/inventory-ware/compare/inventory-ware-v0.10.0...inventory-ware-v0.11.0) (2026-12-01)
+
+
+### Features
+
+* **print:** metric 57x32 mm small label with item details and print date ([#78](https://github.com/make-ware/inventory-ware/issues/78)) ([4e82415](https://github.com/make-ware/inventory-ware/commit/4e82415c735190b2d83f58e029c97d56b00bacd8))
+
 ## [0.10.0](https://github.com/make-ware/inventory-ware/compare/inventory-ware-v0.9.0...inventory-ware-v0.10.0) (2026-11-30)
 
 
