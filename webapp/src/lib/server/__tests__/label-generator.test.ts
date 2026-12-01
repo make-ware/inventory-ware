@@ -255,7 +255,7 @@ describe('generateLabel', () => {
         expect(tspans(svg).find((t) => t.y === y)?.textLength).toBeUndefined();
       }
       expect(textAt(svg, 212)).toEqual(['Printed 2026-11-30']);
-      expect(textAt(svg, 248)).toEqual(['itid: item0123456789a']);
+      expect(textAt(svg, 248)).toEqual(['ItID: item0123456789a']);
       expect(textAt(svg, 284)).toEqual([`Label: ${FIXED_LABEL_ID}`]);
       expect(svg).not.toContain('fill="#666"');
       expect(mockLabelCreate.mock.calls[0][0].format).toBe('small-57x32');
@@ -286,9 +286,9 @@ describe('generateLabel', () => {
       expect(textAt(svg, 168)).toEqual([]);
     });
 
-    it('tags an image id with imid', async () => {
+    it('tags an image id with ImID', async () => {
       const { svg } = await generate('image', 'img00123456789a');
-      expect(textAt(svg, 248)).toEqual(['imid: img00123456789a']);
+      expect(textAt(svg, 248)).toEqual(['ImID: img00123456789a']);
     });
 
     it("shows a container's first line of notes", async () => {
@@ -300,7 +300,7 @@ describe('generateLabel', () => {
       const { svg } = await generate('container', 'cont0123456789a');
       expect(textAt(svg, 130)).toEqual(['Container']);
       expect(textAt(svg, 168)).toEqual(['Top shelf, left side']);
-      expect(textAt(svg, 248)).toEqual(['coid: cont0123456789a']);
+      expect(textAt(svg, 248)).toEqual(['CoID: cont0123456789a']);
     });
   });
 

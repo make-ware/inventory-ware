@@ -189,7 +189,7 @@ export async function generateLabel({
     const col = { x: 225, maxWidth: 570 - 225 - margin };
     // A short tag says which collection the record id belongs to, since the
     // three ids look alike.
-    const idPrefix = { item: 'itid', container: 'coid', image: 'imid' }[
+    const idPrefix = { item: 'ItID', container: 'CoID', image: 'ImID' }[
       targetType
     ];
     const line = (
