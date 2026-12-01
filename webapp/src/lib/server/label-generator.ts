@@ -176,13 +176,17 @@ export async function generateLabel({
     // Small multi-purpose label, 57mm x 32mm landscape (e.g. Dymo 30334 on a
     // LabelWriter). viewBox 0 0 570 310 (1 unit = 0.1mm) — 1mm shorter than
     // the 32mm page, because an SVG that exactly fills the page rounds over
-    // and spills a blank second page per label. QR occupies 15..265 x 30..280;
-    // the text column starts at x=280 with a 15-unit right margin (maxWidth
-    // 275) and stacks: name (2 lines), detail, location, then the print date,
-    // record id and label id in small type. Empty lines render as nothing,
-    // so the slots stay fixed. All black: thermal printers are 1-bit, so grey
-    // would only dither.
-    const col = { x: 280, maxWidth: 275 };
+    // and spills a blank second page per label.
+    //
+    // The name runs across the full width at the top (x=15..555, 2 lines).
+    // Below it the QR takes the bottom-left corner (10..210 x 100..300) and a
+    // column beside it (x=225..555, maxWidth 330) stacks detail, location,
+    // print date, record id and label id. Nothing goes below 2.6mm type: the
+    // ids are read off the printed label, and smaller type blurred on a
+    // thermal head. Empty lines render as nothing, so the slots stay fixed.
+    // All black: thermal printers are 1-bit, so grey would only dither.
+    const margin = 15;
+    const col = { x: 225, maxWidth: 570 - 225 - margin };
     // A short tag says which collection the record id belongs to, since the
     // three ids look alike.
     const idPrefix = { item: 'itid', container: 'coid', image: 'imid' }[
@@ -202,24 +206,24 @@ export async function generateLabel({
         : '';
     const nameText = renderTextElement(
       fitTextLines(rawLabelText, {
-        maxWidth: col.maxWidth,
-        fontSize: 36,
+        maxWidth: 570 - 2 * margin,
+        fontSize: 40,
         bold: true,
         maxLines: 2,
       }),
-      { x: col.x, yPositions: [62, 104], fontSize: 36, bold: true }
+      { x: margin, yPositions: [42, 84], fontSize: 40, bold: true }
     );
     fullSvg = `
        <svg viewBox="0 0 570 310" xmlns="http://www.w3.org/2000/svg" style="background: white;">
-         <g transform="translate(15, 30)">
-           ${qrSvg.replace('<svg', '<svg width="250" height="250"')}
-         </g>
          ${nameText}
-         ${line(detailText, 144, 23)}
-         ${line(locationText, 176, 23, true)}
-         ${line(`Printed ${printedOn}`, 218, 18)}
-         ${line(`${idPrefix}: ${subText}`, 244, 18)}
-         ${line(`Label: ${labelId}`, 270, 18)}
+         <g transform="translate(10, 100)">
+           ${qrSvg.replace('<svg', '<svg width="200" height="200"')}
+         </g>
+         ${line(detailText, 130, 28)}
+         ${line(locationText, 168, 28, true)}
+         ${line(`Printed ${printedOn}`, 212, 26)}
+         ${line(`${idPrefix}: ${subText}`, 248, 26)}
+         ${line(`Label: ${labelId}`, 284, 26)}
        </svg>
      `;
   } else {
