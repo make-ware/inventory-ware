@@ -187,11 +187,6 @@ export async function generateLabel({
     // All black: thermal printers are 1-bit, so grey would only dither.
     const margin = 15;
     const col = { x: 225, maxWidth: 570 - 225 - margin };
-    // A short tag says which collection the record id belongs to, since the
-    // three ids look alike.
-    const idPrefix = { item: 'ItID', container: 'CoID', image: 'ImID' }[
-      targetType
-    ];
     const line = (
       text: string,
       y: number,
@@ -222,7 +217,7 @@ export async function generateLabel({
          ${line(detailText, 130, 28)}
          ${line(locationText, 168, 28, true)}
          ${line(`Printed ${printedOn}`, 212, 26)}
-         ${line(`${idPrefix}: ${subText}`, 248, 26)}
+         ${line(`ID: ${subText}`, 248, 26)}
          ${line(`Label: ${labelId}`, 284, 26)}
        </svg>
      `;
