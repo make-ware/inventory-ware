@@ -14,7 +14,7 @@ import type { LabelTargetType } from '@project/shared';
 import { escapeHtml } from '@/services/print-summary';
 
 export type LabelFormat =
-  'shipping-4x6' | 'address-30x100' | 'dymo-30334' | 'qr-only';
+  'shipping-4x6' | 'address-30x100' | 'small-57x32' | 'qr-only';
 
 export type { LabelTargetType };
 
@@ -23,7 +23,7 @@ export const DEFAULT_LABEL_FORMAT: LabelFormat = 'shipping-4x6';
 export const LABEL_FORMATS: { value: LabelFormat; label: string }[] = [
   { value: 'shipping-4x6', label: 'Shipping 4×6 in' },
   { value: 'address-30x100', label: 'Address 30×100 mm' },
-  { value: 'dymo-30334', label: 'Dymo 30334 2¼×1¼ in (LabelWriter 450)' },
+  { value: 'small-57x32', label: 'Small 57×32 mm' },
   { value: 'qr-only', label: 'QR only' },
 ];
 
@@ -36,6 +36,12 @@ export interface FetchLabelSvgOptions {
   format: LabelFormat;
   token: string;
   signal?: AbortSignal;
+}
+
+/** `YYYY-MM-DD` in the local time zone (not `toISOString`, which is UTC). */
+export function localIsoDate(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /** One label's SVG markup; throws with the server's reason on failure. */
@@ -52,7 +58,14 @@ export async function fetchLabelSvg({
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ targetId, targetType, format }),
+    // The browser's local date, so a label printed in the evening isn't
+    // stamped with the server's (usually UTC) tomorrow.
+    body: JSON.stringify({
+      targetId,
+      targetType,
+      format,
+      printedOn: localIsoDate(new Date()),
+    }),
     signal,
   });
   if (!res.ok) {
@@ -76,8 +89,8 @@ export function labelPageStyle(format: string): string {
   if (format === 'address-30x100') {
     return '@page { size: 100mm 30mm; margin: 0; }';
   }
-  if (format === 'dymo-30334') {
-    return '@page { size: 2.25in 1.25in; margin: 0; }';
+  if (format === 'small-57x32') {
+    return '@page { size: 57mm 32mm; margin: 0; }';
   }
   return '';
 }

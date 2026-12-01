@@ -325,6 +325,7 @@ describe('PrintDialog', () => {
         targetId: id,
         targetType: 'container',
         format: 'shipping-4x6',
+        printedOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       });
     }
     const html = writtenHtml();
