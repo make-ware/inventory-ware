@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/make-ware/inventory-ware/compare/inventory-ware-v0.11.0...inventory-ware-v0.11.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **print:** make the small 57x32 mm label's ids readable ([#80](https://github.com/make-ware/inventory-ware/issues/80)) ([3732214](https://github.com/make-ware/inventory-ware/commit/37322149156ffd9149e918c24b5fd6cf1e24505b))
+
 ## [0.11.0](https://github.com/make-ware/inventory-ware/compare/inventory-ware-v0.10.0...inventory-ware-v0.11.0) (2026-12-01)
 
 
