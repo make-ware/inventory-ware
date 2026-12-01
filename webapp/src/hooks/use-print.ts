@@ -161,6 +161,7 @@ export function itemsByIdSource(
   return {
     entity: 'item',
     title: 'Selected items',
+    defaultWhat: 'labels',
     load: () =>
       loadByIds((id) => itemMutator.getById(id, PRINT_ITEM_EXPAND), ids),
   };
@@ -174,6 +175,7 @@ export function containersByIdSource(
   return {
     entity: 'container',
     title: 'Selected containers',
+    defaultWhat: 'labels',
     load: () =>
       loadByIds((id) => containerMutator.getById(id, 'ImageRef'), ids),
   };
@@ -298,6 +300,8 @@ export interface PrintSummaryOptions {
 export interface PrintLabelsOptions {
   /** Called before each label request with its 1-based position. */
   onProgress?: (current: number, total: number) => void;
+  /** Overrides the origin the QR codes carry (see `@/lib/qr-origin`). */
+  appUrl?: string;
 }
 
 export function usePrint() {
@@ -373,7 +377,7 @@ export function usePrint() {
       entity: PrintEntity,
       ids: string[],
       format: LabelFormat,
-      { onProgress }: PrintLabelsOptions = {}
+      { onProgress, appUrl }: PrintLabelsOptions = {}
     ): Promise<boolean> => {
       let win: Window;
       try {
@@ -401,6 +405,7 @@ export function usePrint() {
               targetType: entity,
               format,
               token: pb.authStore.token,
+              appUrl,
             })
           );
         }
@@ -447,6 +452,8 @@ export interface UsePrintPreviewOptions {
   selection: PrintSelection;
   what: 'summary' | 'labels';
   format: LabelFormat;
+  /** QR origin override, as `printLabels` takes it. */
+  appUrl?: string;
   enabled?: boolean;
 }
 
@@ -462,6 +469,7 @@ export function usePrintPreview({
   selection,
   what,
   format,
+  appUrl,
   enabled = true,
 }: UsePrintPreviewOptions) {
   const mutators = useMemo<Mutators>(
@@ -489,8 +497,8 @@ export function usePrintPreview({
   });
 
   const labelInput = useMemo(
-    () => ({ targetId: firstId, format }),
-    [firstId, format]
+    () => ({ targetId: firstId, format, appUrl }),
+    [firstId, format, appUrl]
   );
   const debouncedLabel = useDebouncedValue(labelInput);
   const isDebouncing = debouncedLabel !== labelInput;
@@ -500,7 +508,8 @@ export function usePrintPreview({
     queryKey: qk.labelPreview(
       entity,
       debouncedLabel.targetId ?? '',
-      debouncedLabel.format
+      debouncedLabel.format,
+      debouncedLabel.appUrl
     ),
     queryFn: ({ signal }) =>
       fetchLabelSvg({
@@ -508,6 +517,7 @@ export function usePrintPreview({
         targetType: entity,
         format: debouncedLabel.format,
         token: pb.authStore.token,
+        appUrl: debouncedLabel.appUrl,
         signal,
       }),
     enabled: wantsLabel && !!debouncedLabel.targetId && !isDebouncing,

@@ -7,6 +7,7 @@ import {
   LabelMutator,
   LABEL_TARGET_FIELDS,
   generateLabelId,
+  quickLinkPath,
 } from '@project/shared';
 import { localIsoDate } from '@/services/label-print';
 import { escapeXml, fitTextLines, renderTextElement } from './svg-text';
@@ -22,6 +23,11 @@ interface GenerateLabelOptions {
    * would stamp an evening print with tomorrow's date.
    */
   printedOn?: string;
+  /**
+   * The application's public origin, without a trailing slash (see
+   * `resolveAppUrl`). The QR code encodes `<appUrl>/i/<targetId>`.
+   */
+  appUrl: string;
 }
 
 interface GenerateLabelResult {
@@ -35,6 +41,7 @@ export async function generateLabel({
   format,
   pb,
   printedOn = localIsoDate(new Date()),
+  appUrl,
 }: GenerateLabelOptions): Promise<GenerateLabelResult> {
   // 1. Fetch target data
   let rawLabelText = '';
@@ -81,9 +88,10 @@ export async function generateLabel({
   const labelId = generateLabelId();
 
   // 3. Generate QR Code
-  // The QR code content will point to the webapp URL for this object
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-  const qrContent = `${appUrl}/inventory/${targetType}s/${targetId}`;
+  // The short quick link, not the detail page: `/i/<id>` redirects a browser
+  // to the record and answers an API client with JSON, and the shorter
+  // payload makes a coarser, more readable QR on a small label.
+  const qrContent = `${appUrl.replace(/\/+$/, '')}${quickLinkPath(targetId)}`;
 
   const qrSvg = await QRCode.toString(qrContent, {
     type: 'svg',

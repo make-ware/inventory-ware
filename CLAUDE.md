@@ -159,7 +159,18 @@ image's analysis results — so the HTML in
 Labels come from `POST /api-next/labels/generate`, one request per target;
 the Labels collection files each under `ItemRef`/`ContainerRef`/`ImageRef`
 (`LABEL_TARGET_FIELDS` in `shared`), so adding a label target means a new
-relation there, not a new route.
+relation there, not a new route. Every QR encodes the short quick link
+`<origin>/i/<recordId>` (origin from `resolveAppUrl` in
+`webapp/src/lib/server/app-url.ts`: runtime `APP_URL`, else the printing
+browser's origin), served by `webapp/src/app/i/[id]/route.ts`: a browser is
+redirected to `/inventory/lookup/<id>`, which resolves the collection with the
+user's client-side session; any other client gets JSON behind a bearer token.
+The id → collection lookup is `resolveInventoryRecord` in `shared`. Before
+printing labels the dialog grades that origin (`webapp/src/lib/qr-origin.ts`,
+fed by `GET /api-next/labels/qr-origin`): a loopback origin is always broken,
+since a scanner opens its own localhost. When the page's origin would work, the
+dialog offers it as a per-print override (the generate route's `appUrl`),
+alongside the `APP_URL=` line to put in `.env`.
 
 **Context providers.** Two are left: `webapp/src/contexts/auth-context.tsx` and
 `upload-context.tsx`. The upload context owns the multi-file upload queue

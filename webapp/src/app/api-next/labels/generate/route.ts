@@ -4,6 +4,7 @@ import {
   authenticateAsUser,
 } from '@/lib/pocketbase-server';
 import { generateLabel } from '@/lib/server/label-generator';
+import { parseAppUrl, resolveAppUrl } from '@/lib/server/app-url';
 import { createLogger, errorMessage } from '@/lib/logger';
 import { LABEL_TARGET_TYPES } from '@project/shared';
 import { z } from 'zod';
@@ -17,6 +18,14 @@ const requestSchema = z.object({
   printedOn: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  /**
+   * Overrides the QR origin for this label — the print dialog sends the
+   * page's own origin when the user opts out of a broken `APP_URL`.
+   */
+  appUrl: z
+    .string()
+    .refine((value) => !!parseAppUrl(value), 'Must be an absolute http(s) URL')
     .optional(),
 });
 
@@ -35,7 +44,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { targetId, targetType, format, printedOn } =
+    const { targetId, targetType, format, printedOn, appUrl } =
       requestSchema.parse(body);
 
     const result = await generateLabel({
@@ -44,6 +53,7 @@ export async function POST(req: NextRequest) {
       format,
       pb,
       printedOn,
+      appUrl: parseAppUrl(appUrl) ?? resolveAppUrl(req),
     });
 
     log.info('label generated', { targetId, targetType, format });

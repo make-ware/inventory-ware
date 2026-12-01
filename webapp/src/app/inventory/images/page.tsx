@@ -237,6 +237,7 @@ function ImagesPageContent() {
     openPrint({
       entity: 'image',
       title: 'Selected images',
+      defaultWhat: 'labels',
       load: async () => selected,
     });
   };

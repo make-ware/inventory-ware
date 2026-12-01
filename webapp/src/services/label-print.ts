@@ -35,6 +35,8 @@ export interface FetchLabelSvgOptions {
   targetType: LabelTargetType;
   format: LabelFormat;
   token: string;
+  /** Overrides the QR origin (else the server's `APP_URL` / page origin). */
+  appUrl?: string;
   signal?: AbortSignal;
 }
 
@@ -50,6 +52,7 @@ export async function fetchLabelSvg({
   targetType,
   format,
   token,
+  appUrl,
   signal,
 }: FetchLabelSvgOptions): Promise<string> {
   const res = await fetch('/api-next/labels/generate', {
@@ -65,6 +68,7 @@ export async function fetchLabelSvg({
       targetType,
       format,
       printedOn: localIsoDate(new Date()),
+      ...(appUrl ? { appUrl } : {}),
     }),
     signal,
   });
@@ -81,18 +85,47 @@ export async function fetchLabelSvg({
   return data.svg;
 }
 
+/** A label format's page, landscape-as-printed; `qr-only` has none. */
+interface LabelPage {
+  width: string;
+  height: string;
+  /**
+   * Blank border kept around the label art when printing. The small label's
+   * art runs to within ~1mm of its edges, which a label printer's unprintable
+   * strip clips when the dialog's margins are "None"/"Minimum" — so the art
+   * is shrunk into this safe area instead of trusting the printer.
+   */
+  inset: string;
+}
+
+const LABEL_PAGES: Partial<Record<string, LabelPage>> = {
+  'shipping-4x6': { width: '4in', height: '6in', inset: '0mm' },
+  'address-30x100': { width: '100mm', height: '30mm', inset: '0mm' },
+  'small-57x32': { width: '57mm', height: '32mm', inset: '1.5mm' },
+};
+
 /** The `@page` rule for a label format; `qr-only` leaves the size to the printer. */
 export function labelPageStyle(format: string): string {
-  if (format === 'shipping-4x6') {
-    return '@page { size: 4in 6in; margin: 0; }';
+  const page = LABEL_PAGES[format];
+  return page ? `@page { size: ${page.width} ${page.height}; margin: 0; }` : '';
+}
+
+/**
+ * The print-time box of one label.
+ *
+ * Each label is a fixed box exactly one page tall (a hair under, so rounding
+ * cannot spill it) with `overflow: hidden`, and the SVG is a block scaled to
+ * fit inside it. Sizing the box by the SVG instead let an inline SVG's
+ * baseline gap push every label a few pixels past its page, printing a blank
+ * page after each one.
+ */
+function labelBoxStyle(format: string): string {
+  const page = LABEL_PAGES[format];
+  if (!page) {
+    return '.label { display: block; } svg { display: block; width: 100%; height: auto; }';
   }
-  if (format === 'address-30x100') {
-    return '@page { size: 100mm 30mm; margin: 0; }';
-  }
-  if (format === 'small-57x32') {
-    return '@page { size: 57mm 32mm; margin: 0; }';
-  }
-  return '';
+  return `.label { display: block; box-sizing: border-box; width: ${page.width}; height: calc(${page.height} - 0.2mm); padding: ${page.inset}; overflow: hidden; }
+        svg { display: block; width: 100%; height: 100%; max-width: none; }`;
 }
 
 /**
@@ -100,6 +133,8 @@ export function labelPageStyle(format: string): string {
  *
  * A single document rather than one window per label: only the first
  * `window.open` counts as part of the click, so the rest would be blocked.
+ * Pages break *before* every label but the first, never after: a break after
+ * the last label is a trailing blank page.
  */
 export function buildLabelsPrintHtml(
   svgs: string[],
@@ -113,13 +148,12 @@ export function buildLabelsPrintHtml(
     <title>${escapeHtml(title)}</title>
     <style>
       ${labelPageStyle(format)}
-      body { margin: 0; }
-      .label { display: flex; justify-content: center; align-items: center; height: 100vh; break-after: page; }
-      .label:last-child { break-after: auto; }
+      html, body { margin: 0; padding: 0; }
+      .label { display: flex; justify-content: center; align-items: center; height: 100vh; }
+      .label + .label { break-before: page; }
       svg { max-width: 100%; height: auto; }
       @media print {
-        .label { display: block; height: auto; }
-        svg { max-width: none; width: 100%; height: 100%; }
+        ${labelBoxStyle(format)}
       }
     </style>
   </head>

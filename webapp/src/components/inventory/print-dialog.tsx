@@ -43,12 +43,16 @@ import {
   usePrintPreview,
 } from '@/hooks/use-print';
 import { describePrintRecord } from '@/lib/print-sources';
-import type { PrintSelection, PrintSource } from '@/lib/print-sources';
+import { useQrOrigin } from '@/hooks/use-qr-origin';
+import { QrOriginNotice } from './qr-origin-notice';
+import type {
+  PrintSelection,
+  PrintSource,
+  PrintWhat,
+} from '@/lib/print-sources';
 import { PRINT_ENTITY_NOUNS } from '@/services/print-summary';
 import { DEFAULT_LABEL_FORMAT, LABEL_FORMATS } from '@/services/label-print';
 import type { LabelFormat } from '@/services/label-print';
-
-type PrintWhat = 'summary' | 'labels';
 
 export interface PrintDialogProps {
   open: boolean;
@@ -104,7 +108,7 @@ function PrintDialogBody({
 }) {
   const { entity } = source;
   const nouns = PRINT_ENTITY_NOUNS[entity];
-  const [what, setWhat] = useState<PrintWhat>('summary');
+  const [what, setWhat] = useState<PrintWhat>(source.defaultWhat ?? 'summary');
   const [format, setFormat] = useState<LabelFormat>(DEFAULT_LABEL_FORMAT);
   // The ids the user unchecked: everything starts checked, including records
   // that have not loaded yet, without a state write on load.
@@ -128,8 +132,18 @@ function PrintDialogBody({
   const checkedCount = selection.records.length;
   const totalCount = records.length;
 
+  // Where the QR codes will point, and whether the user swapped in this
+  // page's origin. Unchosen, the swap defaults on only when the configured
+  // origin is unreachable from any scanner (loopback) and the page's isn't.
+  const qrOrigin = useQrOrigin(what === 'labels');
+  const [overrideChoice, setOverrideChoice] = useState<boolean | null>(null);
+  const overrideOn =
+    !!qrOrigin?.canOverride &&
+    (overrideChoice ?? qrOrigin.status === 'loopback');
+  const appUrl = overrideOn ? qrOrigin?.pageOrigin : undefined;
+
   const { isPrinting, printSummary, printLabels } = usePrint();
-  const preview = usePrintPreview({ selection, what, format });
+  const preview = usePrintPreview({ selection, what, format, appUrl });
 
   const toggle = (id: string, checked: boolean) =>
     setUnchecked((prev) => {
@@ -157,7 +171,10 @@ function PrintDialogBody({
         entity,
         selection.records.map((record) => record.id),
         format,
-        { onProgress: (current, total) => setProgress({ current, total }) }
+        {
+          onProgress: (current, total) => setProgress({ current, total }),
+          appUrl,
+        }
       );
       setProgress(null);
     }
@@ -383,6 +400,13 @@ function PrintDialogBody({
                     ))}
                   </SelectContent>
                 </Select>
+                {qrOrigin && (
+                  <QrOriginNotice
+                    assessment={qrOrigin}
+                    override={overrideOn}
+                    onOverrideChange={setOverrideChoice}
+                  />
+                )}
               </div>
             )}
           </div>
