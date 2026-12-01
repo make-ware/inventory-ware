@@ -89,6 +89,7 @@ All variables are optional unless noted. For Docker Compose these can go in a
 | `POCKETBASE_ADMIN_PASSWORD` | generated | Superuser password. Unset, a random 32-character password is generated into `<PB_DATA_DIR>/.pb_superuser.env` (mode 0600) and reused on later starts. When supplied, it is **re-applied on every start**, so rotating the password in the admin UI is undone by the next restart - change it here (or in that file) instead. The documented placeholder `your-secure-password` is ignored, since it is published in this repository. |
 | `POCKETBASE_URL` | `http://localhost:8090` | Internal address the webapp uses to reach PocketBase. |
 | `NEXT_PUBLIC_POCKETBASE_URL` | `/` | Public address the browser uses. Baked in at image build time, so setting it at runtime on a prebuilt image has no effect — build the `webapp` target yourself to change it (see the comment in `docker-compose.yml`). |
+| `APP_URL` | *(origin the label was printed from)* | Public URL printed into QR labels as `<APP_URL>/i/<id>`. Read at runtime. Set it when the browser that prints labels reaches the app by a different address than phones scanning them will (e.g. a LAN IP vs. a public domain). |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug`, or `verbose`. Applies to every service in the container - see [Logs](#logs). |
 | `LOG_SERVER_NAME` | container hostname | The `<server>` field every log line starts with. Set it when aggregating logs from several hosts. |
 | `GRACEFUL_SHUTDOWN_TIMEOUT` | `30` | Seconds to allow for connection draining. |

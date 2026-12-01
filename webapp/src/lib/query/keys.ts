@@ -87,8 +87,17 @@ export const qk = {
   printPreview: (entity: string, id: string) =>
     ['print', 'preview', entity, id] as const,
   /** One rendered label SVG, as `/api-next/labels/generate` returns it. */
-  labelPreview: (targetType: string, targetId: string, format: string) =>
-    ['labels', targetType, targetId, format] as const,
+  labelPreview: (
+    targetType: string,
+    targetId: string,
+    format: string,
+    appUrl = ''
+  ) => ['labels', targetType, targetId, format, appUrl] as const,
+  /** The configured `APP_URL`, which printed QR codes carry. */
+  qrOrigin: () => ['labels', 'qrOrigin'] as const,
+
+  /** Which collection a bare record id (a scanned `/i/<id>`) belongs to. */
+  recordLookup: (id: string) => ['lookup', id] as const,
 
   /** Prefix covering the category library; invalidate it after an item write. */
   categoriesPrefix: () => ['categories'] as const,

@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import QRCode from 'qrcode';
 import { generateLabel } from '../label-generator';
 import { estimateTextWidth } from '../svg-text';
 import type { TypedPocketBase } from '@project/shared';
 
 const FIXED_LABEL_ID = 'testlabelid1234';
+const APP_URL = 'https://inv.example.com';
 
 const mockItemGetById = vi.fn();
 const mockContainerGetById = vi.fn();
@@ -37,6 +39,7 @@ vi.mock('@project/shared', () => ({
     image: 'ImageRef',
   },
   generateLabelId: () => FIXED_LABEL_ID,
+  quickLinkPath: (id: string) => `/i/${encodeURIComponent(id)}`,
 }));
 
 const pb = {} as TypedPocketBase;
@@ -61,6 +64,24 @@ function tspans(
 }
 
 describe('generateLabel', () => {
+  describe('QR content', () => {
+    it.each([
+      ['https://inv.example.com', 'https://inv.example.com/i/item0123456789a'],
+      // A configured APP_URL with a trailing slash must not double it.
+      ['https://inv.example.com/', 'https://inv.example.com/i/item0123456789a'],
+      ['https://host/sub/', 'https://host/sub/i/item0123456789a'],
+    ])('encodes the quick link under %s', async (appUrl, expected) => {
+      await generateLabel({
+        targetId: 'item0123456789a',
+        targetType: 'item',
+        format: 'qr-only',
+        pb,
+        appUrl,
+      });
+      expect(QRCode.toString).toHaveBeenCalledWith(expected, expect.anything());
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockItemGetById.mockResolvedValue({
@@ -86,6 +107,7 @@ describe('generateLabel', () => {
         targetType: 'item',
         format: 'qr-only',
         pb,
+        appUrl: APP_URL,
       });
       expect(svg).toContain('QR');
       expect(mockLabelCreate).toHaveBeenCalledWith(
@@ -105,6 +127,7 @@ describe('generateLabel', () => {
         targetType: 'image',
         format: 'shipping-4x6',
         pb,
+        appUrl: APP_URL,
       });
       expect(svg).toContain('IMAGE');
       expect(svg).toContain('garage_abc123.jpg');
@@ -124,6 +147,7 @@ describe('generateLabel', () => {
           targetType: 'image',
           format: 'qr-only',
           pb,
+          appUrl: APP_URL,
         })
       ).rejects.toThrow('Image not found');
     });
@@ -136,6 +160,7 @@ describe('generateLabel', () => {
         targetType: 'item',
         format: 'shipping-4x6',
         pb,
+        appUrl: APP_URL,
       });
 
       const nameLines = tspans(svg).filter((t) => t.y === 355 || t.y === 381);
@@ -168,6 +193,7 @@ describe('generateLabel', () => {
           targetType: 'item',
           format: 'shipping-4x6',
           pb,
+          appUrl: APP_URL,
         });
         return tspans(svg);
       };
@@ -193,6 +219,7 @@ describe('generateLabel', () => {
         targetType: 'item',
         format: 'address-30x100',
         pb,
+        appUrl: APP_URL,
       });
 
       const nameLines = tspans(svg).filter((t) => t.y === 40);
@@ -216,6 +243,7 @@ describe('generateLabel', () => {
         targetType: 'item',
         format: 'address-30x100',
         pb,
+        appUrl: APP_URL,
       });
       expect(svg).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
       expect(svg).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
@@ -229,6 +257,7 @@ describe('generateLabel', () => {
         targetType,
         format: 'small-57x32',
         pb,
+        appUrl: APP_URL,
         printedOn: '2026-11-30',
       });
     const textAt = (svg: string, y: number) =>
@@ -309,6 +338,7 @@ describe('generateLabel', () => {
       targetType: 'item',
       format: 'shipping-4x6',
       pb,
+      appUrl: APP_URL,
     });
     expect(svg).toContain('A &amp; B &lt;C&gt;');
     expect(svg).not.toContain('<C>');
@@ -320,6 +350,7 @@ describe('generateLabel', () => {
       targetType: 'container',
       format: 'qr-only',
       pb,
+      appUrl: APP_URL,
     });
     expect(svg).toBe('<svg xmlns="http://www.w3.org/2000/svg">QR</svg>');
   });
@@ -330,6 +361,7 @@ describe('generateLabel', () => {
       targetType: 'item',
       format: 'shipping-4x6',
       pb,
+      appUrl: APP_URL,
     });
 
     expect(mockLabelCreate).toHaveBeenCalledTimes(1);
@@ -349,6 +381,7 @@ describe('generateLabel', () => {
       targetType: 'container',
       format: 'address-30x100',
       pb,
+      appUrl: APP_URL,
     });
     const input = mockLabelCreate.mock.calls[0][0];
     expect(input.ContainerRef).toBe('cont0123456789a');

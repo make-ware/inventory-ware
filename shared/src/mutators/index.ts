@@ -21,3 +21,9 @@ export {
   type ContainerListQuery,
   CONTAINER_SEARCH_FIELDS,
 } from './container';
+export {
+  resolveInventoryRecord,
+  inventoryRecordPath,
+  quickLinkPath,
+  type ResolvedInventoryRecord,
+} from './resolve';

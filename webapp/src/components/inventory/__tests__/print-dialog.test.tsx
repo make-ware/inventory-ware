@@ -142,6 +142,12 @@ async function rowsLoaded(name: string) {
 
 describe('PrintDialog', () => {
   const fetchMock = vi.fn();
+  // What `/api-next/labels/qr-origin` reports for APP_URL.
+  let qrOrigin: { appUrl: string | null; invalid: string | null };
+  const setPageUrl = (url: string) =>
+    (
+      window as unknown as { happyDOM: { setURL(url: string): void } }
+    ).happyDOM.setURL(url);
 
   beforeAll(() => {
     global.ResizeObserver = ResizeObserver;
@@ -162,8 +168,11 @@ describe('PrintDialog', () => {
       items: [],
     });
     fetchMock.mockReset();
-    fetchMock.mockImplementation(async (_url: string, init: RequestInit) =>
-      labelResponse(JSON.parse(init.body as string).targetId)
+    qrOrigin = { appUrl: null, invalid: null };
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) =>
+      url === '/api-next/labels/qr-origin'
+        ? { ok: true, json: async () => qrOrigin }
+        : labelResponse(JSON.parse(init.body as string).targetId)
     );
     vi.stubGlobal('fetch', fetchMock);
     win.close.mockReset();
@@ -173,6 +182,7 @@ describe('PrintDialog', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    setPageUrl('http://localhost:3000/');
   });
 
   it('offers every record checked, with the count', async () => {
@@ -270,6 +280,24 @@ describe('PrintDialog', () => {
     expect(screen.getByText('1 of 1 selected')).toBeVisible();
   });
 
+  it('opens on the job the source asks for, and on the summary otherwise', async () => {
+    const { unmount } = renderDialog(
+      itemSource([makeItem('a')], { defaultWhat: 'labels' })
+    );
+    await rowsLoaded('Item a');
+    expect(screen.getByRole('combobox', { name: /what/i })).toHaveTextContent(
+      'Labels'
+    );
+    expect(screen.getByRole('combobox', { name: /format/i })).toBeVisible();
+    unmount();
+
+    renderDialog(itemSource([makeItem('a')]));
+    await rowsLoaded('Item a');
+    expect(screen.getByRole('combobox', { name: /what/i })).toHaveTextContent(
+      'Summary'
+    );
+  });
+
   it('shows Format only for labels', async () => {
     renderDialog(itemSource([makeItem('a')]));
     await rowsLoaded('Item a');
@@ -316,9 +344,12 @@ describe('PrintDialog', () => {
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(window.open).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const labelCalls = fetchMock.mock.calls.filter(
+      ([url]) => url === '/api-next/labels/generate'
+    );
+    expect(labelCalls).toHaveLength(2);
     for (const [index, id] of ['b', 'c'].entries()) {
-      const [url, init] = fetchMock.mock.calls[index];
+      const [url, init] = labelCalls[index];
       expect(url).toBe('/api-next/labels/generate');
       expect(init.headers.Authorization).toBe('Bearer mock-token');
       expect(JSON.parse(init.body)).toEqual({
@@ -395,5 +426,81 @@ describe('PrintDialog', () => {
     expect(load).toHaveBeenCalledTimes(2);
     expect(screen.getByText('2 of 2 selected')).toBeVisible();
     expect(screen.queryByRole('combobox', { name: /format/i })).toBeNull();
+  });
+  describe('QR origin', () => {
+    async function openLabels() {
+      const view = renderDialog(itemSource([makeItem('a')]));
+      await rowsLoaded('Item a');
+      choose(/what/i, /^labels$/i);
+      return view;
+    }
+    const lastLabelBody = () =>
+      JSON.parse(
+        fetchMock.mock.calls
+          .filter(([url]) => url === '/api-next/labels/generate')
+          .at(-1)?.[1].body
+      );
+
+    it('flags a localhost QR with only the .env fix when the page is localhost too', async () => {
+      setPageUrl('http://localhost:3000/inventory');
+      await openLabels();
+      expect(
+        await screen.findByText(/won’t open on any device/i)
+      ).toBeVisible();
+      expect(screen.getByText(/APP_URL=http:\/\/<LAN IP/)).toBeVisible();
+      expect(
+        screen.queryByRole('checkbox', { name: /this page’s address/i })
+      ).toBeNull();
+    });
+
+    it('swaps a localhost APP_URL for the reachable page origin by default', async () => {
+      setPageUrl('http://192.168.1.20:3000/inventory');
+      qrOrigin = { appUrl: 'http://localhost:3000', invalid: null };
+      const { onOpenChange } = await openLabels();
+
+      const swap = await screen.findByRole('checkbox', {
+        name: /this page’s address/i,
+      });
+      expect(swap).toBeChecked();
+      expect(
+        screen.getByText('APP_URL=http://192.168.1.20:3000')
+      ).toBeVisible();
+      await waitFor(() =>
+        expect(lastLabelBody().appUrl).toBe('http://192.168.1.20:3000')
+      );
+
+      fireEvent.click(printButton());
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      expect(lastLabelBody().appUrl).toBe('http://192.168.1.20:3000');
+    });
+
+    it('leaves a deliberate APP_URL alone unless the user opts in', async () => {
+      setPageUrl('http://192.168.1.20:3000/inventory');
+      qrOrigin = { appUrl: 'https://inv.makeware.io', invalid: null };
+      await openLabels();
+
+      const swap = await screen.findByRole('checkbox', {
+        name: /this page’s address/i,
+      });
+      expect(swap).not.toBeChecked();
+      await waitFor(() =>
+        expect(screen.getByTestId('label-preview')).toBeVisible()
+      );
+      expect(lastLabelBody()).not.toHaveProperty('appUrl');
+
+      fireEvent.click(swap);
+      await waitFor(() =>
+        expect(lastLabelBody().appUrl).toBe('http://192.168.1.20:3000')
+      );
+    });
+
+    it('says nothing when the origin is fine', async () => {
+      setPageUrl('https://inv.makeware.io/inventory');
+      await openLabels();
+      await waitFor(() =>
+        expect(screen.getByTestId('label-preview')).toBeVisible()
+      );
+      expect(screen.queryByRole('status')).toBeNull();
+    });
   });
 });

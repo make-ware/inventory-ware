@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 /**
  * What a label can be printed for. Each value has a matching `<Type>Ref`
- * relation below, and the QR code points at `/inventory/<type>s/<id>`.
+ * relation below, and the QR code points at `/i/<id>` (see `quickLinkPath`).
  */
 export const LABEL_TARGET_TYPES = ['item', 'container', 'image'] as const;
 export type LabelTargetType = (typeof LABEL_TARGET_TYPES)[number];

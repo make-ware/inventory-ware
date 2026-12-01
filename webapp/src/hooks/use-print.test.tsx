@@ -161,6 +161,10 @@ describe('containersQuerySource', () => {
 });
 
 describe('itemsByIdSource', () => {
+  it('opens the dialog on labels', () => {
+    expect(itemsByIdSource(itemMutator, ['a']).defaultWhat).toBe('labels');
+  });
+
   it('keeps selection order and drops missing records', async () => {
     getOne.mockImplementation(async (id: string) => {
       if (id === 'gone')

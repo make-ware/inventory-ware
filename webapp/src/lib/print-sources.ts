@@ -13,6 +13,10 @@
  * `title` and `scope` head the summary document when one is printed; a
  * source built from a list query passes both so the printout says what it
  * was filtered by, while a selection or a single record passes neither.
+ *
+ * `defaultWhat` is the job the dialog opens on. A hand-picked selection is
+ * usually headed for a label printer, so the selection builders open on
+ * labels; everything else opens on the summary.
  */
 import type { ListResult } from 'pocketbase';
 import { formatCategoryLabel } from '@project/shared';
@@ -21,10 +25,15 @@ import { getExpandedImageUrl, getImageFileUrl } from '@/lib/image-utils';
 import { recordTitle } from '@/services/print-summary';
 import type { PrintEntity, SummaryScope } from '@/services/print-summary';
 
+/** The two jobs the print dialog can run. */
+export type PrintWhat = 'summary' | 'labels';
+
 interface PrintSourceBase {
   /** Summary document title; defaults per entity, or to the record's own. */
   title?: string;
   scope?: SummaryScope;
+  /** The job the dialog opens on; `'summary'` when omitted. */
+  defaultWhat?: PrintWhat;
 }
 
 export type PrintSource =
